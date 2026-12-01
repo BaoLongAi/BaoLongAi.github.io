@@ -250,7 +250,7 @@ const CORE_SIG = {
   USART:['TX','RX'], UART:['TX','RX'], LPUART:['TX','RX'],
   SPI:['SCK','MISO','MOSI','NSS'],
   I2C:['SCL','SDA'],
-  FDCAN:['TX','RX'],
+  FDCAN:['TX','RX'], CAN:['TX','RX'],
   UCPD:['CC1','CC2'],
   TIM:['CH1','CH2','CH3','CH4'],
   LPTIM:['OUT','IN1','IN2','ETR'],
@@ -267,14 +267,14 @@ function afClass(p, sig){
   return _afBase(p) + (isCoreSig(p, sig) ? '' : ' ext');
 }
 function _afBase(p){
-  if(/^TIM|^LPTIM|^HRTIM/.test(p))return 'c-tim';
-  if(/^USART|^UART|^LPUART/.test(p))return 'c-uart';
-  if(/^SPI|^I2S|^SAI/.test(p))return 'c-spi';
-  if(/^I2C/.test(p))return 'c-i2c';
-  if(/^ADC|^DAC|^OPAMP|^COMP/.test(p))return 'c-ana';
-  if(/^USB|^UCPD/.test(p))return 'c-usb';
-  if(/^FDCAN|^ETH|^SDMMC|^SDIO|^QUADSPI|^OCTOSPI/.test(p))return 'c-bus';
-  if(/^SYS|^RCC|^DEBUG/.test(p))return 'c-sys';
+  if(/^(TIM|LPTIM|HRTIM|GFXTIM)/.test(p))return 'c-tim';
+  if(/^(USART|UART|LPUART)/.test(p))return 'c-uart';
+  if(/^(SPI|HSPI|I2S|SAI|MDF|ADF|DFSDM)/.test(p))return 'c-spi';
+  if(/^(I2C|FMPI2C|I3C)/.test(p))return 'c-i2c';
+  if(/^(ADC|DAC|SDADC|OPAMP|COMP|VREFBUF|TS|TSC)/.test(p))return 'c-ana';
+  if(/^(USB|UCPD|COMBOPHY)/.test(p))return 'c-usb';
+  if(/^(FDCAN|CAN|ETH|SDMMC|SDIO|QUADSPI|OCTOSPI|XSPI|FMC|FSMC|DCMI|DCMIPP|PSSI|CSI|LTDC|LCD|SWPMI|MDIOS|SPDIFRX|PCIE|DSIHOST|LVDS)/.test(p))return 'c-bus';
+  if(/^(SYS|RCC|DEBUG|PWR|RTC|TAMP|CRS|IR)/.test(p))return 'c-sys';
   return 'c-def';
 }
 function esc(s){return String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));}
@@ -448,9 +448,15 @@ const ROWS = P.map(p=>{
   const more=afs.length>5?`<span class="more">+${afs.length-5}</span>`:'';
   const notes=(p.notes||[]).map(n=>`<div class="note">${esc(n)}</div>`).join('');
   const search=[p.n,p.name,p.raw,p.af.map(a=>a.sig).join(' '),p.type].join(' ').toLowerCase();
-  const ana=p.af.some(a=>/^(ADC|DAC|OPAMP|COMP)/.test(a.p));
+  const bases=p.af.map(a=>_afBase(a.p));
+  const has=c=>bases.indexOf(c)>=0;
+  const ana=has('c-ana');
+  const can=p.af.some(a=>/^(FDCAN|CAN)/.test(a.p));
+  const comm=can||has('c-uart')||has('c-spi')||has('c-i2c')||has('c-bus')||has('c-usb');
   return `<tr class="row" data-num="${p.n??''}" data-name="${esc(p.name)}"
-      data-kind="${p.kind}" data-analog="${ana?1:0}" data-search="${esc(search)}">
+      data-kind="${p.kind}" data-analog="${ana?1:0}" data-can="${can?1:0}" data-comm="${comm?1:0}"
+      data-tim="${has('c-tim')?1:0}" data-sys="${p.af.some(a=>a.p==='SYS')?1:0}"
+      data-clk="${p.af.some(a=>a.p==='RCC')?1:0}" data-search="${esc(search)}">
     <td class="c-num">${p.n??'—'}</td>
     <td class="c-name"><span class="pname">${esc(p.name)}</span>${p.sufHtml||''}${ana?'<i class="adot" title="具备模拟功能"></i>':''}</td>
     <td class="c-kind"><span class="tag t-${p.kind}">${k.t}</span></td>
@@ -462,9 +468,12 @@ document.getElementById('tbody').innerHTML=ROWS.join('');
 
 /* ---- 筛选 ---- */
 const FILTERS=[['all','全部',()=>true],
-  ['analog','模拟',p=>p.analog],
-  ['debug','调试',p=>p.af.some(a=>a.p==='SYS')],
-  ['clock','时钟',p=>p.af.some(a=>a.p==='RCC')]];
+  ['comm','通信',d=>d.comm],
+  ['can','CAN 总线',d=>d.can],
+  ['tim','定时器',d=>d.tim],
+  ['analog','模拟',d=>d.analog],
+  ['sys','调试',d=>d.sys],
+  ['clk','时钟',d=>d.clk]];
 let curF='all',curQ='';
 const tbody=document.getElementById('tbody');
 const trs=[...tbody.querySelectorAll('tr')];
@@ -474,7 +483,9 @@ document.getElementById('filters').innerHTML=FILTERS.map(([k,t])=>
 function apply(){
   const f=FILTERS.find(x=>x[0]===curF)[2]; let n=0;
   trs.forEach(tr=>{
-    const d={analog:tr.dataset.analog==='1',kind:tr.dataset.kind,name:tr.dataset.name};
+    const d={analog:tr.dataset.analog==='1',can:tr.dataset.can==='1',comm:tr.dataset.comm==='1',
+      tim:tr.dataset.tim==='1',sys:tr.dataset.sys==='1',clk:tr.dataset.clk==='1',
+      kind:tr.dataset.kind,name:tr.dataset.name};
     const ok=f(d)&&(!curQ||tr.dataset.search.includes(curQ));
     tr.hidden=!ok; if(ok)n++;
   });
@@ -542,14 +553,26 @@ function jumpByName(name){
     map[a.p][a.s].push({n:p.name,af:a.af});
   }));
   const GROUPS=[
-    ['串口 / 通信',['USART1','USART2','USART3','USART4','USART5','USART6','UART4','UART5','UART7','UART8','LPUART1','SPI1','SPI2','SPI3','SPI4','SPI5','SPI6','I2C1','I2C2','I2C3','I2C4','SAI1','SAI2','FDCAN1','FDCAN2','FDCAN3','USB','USB_OTG_FS','USB_OTG_HS','UCPD1','ETH','SDMMC1','SDMMC2','QUADSPI','OCTOSPI1']],
-    ['定时器 / PWM',['TIM1','TIM2','TIM3','TIM4','TIM5','TIM8','TIM9','TIM10','TIM11','TIM12','TIM13','TIM14','TIM15','TIM16','TIM17','TIM6','TIM7','LPTIM1','LPTIM2','HRTIM1']],
-    ['模拟',['ADC1','ADC2','ADC3','DAC1','DAC2','OPAMP1','OPAMP2','OPAMP3','OPAMP4','COMP1','COMP2','COMP3','COMP4','COMP5','COMP6','COMP7']],
-    ['系统 / 时钟',['SYS','RCC','DEBUG']]
+    ['串口 / 通信',        /^(USART|UART|LPUART|SPI|HSPI|I2S|SAI|I2C|FMPI2C|I3C|DFSDM|MDF|ADF)/],
+    ['CAN / 现场总线',     /^(FDCAN|CAN|SWPMI|MDIOS|SPDIFRX|PCIE)/],
+    ['USB / 网络 / 存储',  /^(USB|UCPD|COMBOPHY|ETH|SDMMC|SDIO|QUADSPI|OCTOSPI|XSPI|FMC|FSMC)/],
+    ['显示 / 采集',        /^(DCMI|DCMIPP|PSSI|CSI|LTDC|LCD|DSIHOST|LVDS|GFXTIM)/],
+    ['定时器 / PWM',       /^(TIM|LPTIM|HRTIM)/],
+    ['模拟',               /^(ADC|DAC|SDADC|OPAMP|COMP|VREFBUF|TS|TSC)/],
+    ['系统 / 时钟',        /^(SYS|RCC|DEBUG|PWR|RTC|TAMP|CRS|IR)/],
+    ['其他',               /^/]
   ];
+  const RANK=[/^(USART|UART|LPUART)/,/^(FDCAN|CAN)/,/^(SPI|HSPI)/,/^(I2S|SAI)/,/^(I2C|FMPI2C|I3C)/,
+    /^USB/,/^UCPD/,/^ETH/,/^(SDMMC|SDIO)/,/^(QUADSPI|OCTOSPI|XSPI)/,/^(FMC|FSMC)/,
+    /^(DCMI|DCMIPP|PSSI)/,/^(LTDC|LCD|DSIHOST|LVDS)/,/^ADC/,/^DAC/,/^OPAMP/,/^COMP/,
+    /^TIM/,/^LPTIM/,/^(HRTIM|GFXTIM)/];
+  const rank=n=>{for(let i=0;i<RANK.length;i++)if(RANK[i].test(n))return i;return 99;};
+  const natSort=(a,b)=>rank(a)-rank(b)||a.localeCompare(b,undefined,{numeric:true});
   const out=[];
-  GROUPS.forEach(([gname,list])=>{
-    const have=list.filter(n=>map[n]);
+  const assigned=Object.create(null);
+  GROUPS.forEach(([gname,re])=>{
+    const have=Object.keys(map).filter(n=>!assigned[n]&&re.test(n)).sort(natSort);
+    have.forEach(n=>{assigned[n]=1;});
     if(!have.length)return;
     let html=`<div class="qgrp">${esc(gname)}</div>`;
     have.forEach(n=>{
