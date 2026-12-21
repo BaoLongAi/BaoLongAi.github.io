@@ -212,6 +212,9 @@
     #ttSlot { flex: 1 1 auto; min-width: 0; }
     #grabTxt { flex: 0 0 auto; font-size: 9.5px; color: #9aa0a6; letter-spacing: .2px; }
 
+    #boards { gap: 5px; margin-bottom: 4px; padding-bottom: 2px; }
+    #boards .bk { font-size: 11.5px; padding: 3px 9px; }
+
     /* 搬进抽屉的标题块：去掉桌面上的卡片外观，当普通文字用 */
     #grab .tt { padding: 0; background: none; border: 0; box-shadow: none; }
     #grab .tt h1 { font-size: 12.5px; gap: 5px; display: flex; align-items: baseline; }
@@ -293,10 +296,20 @@
   #drop .dz button { padding: 10px 22px !important; font-size: 13.5px; }
   #btnPick { font-weight: 700; }
 }
-/* 多板切换：一行小胶囊按钮，当前那块高亮。单板工程整行不显示 */
-#boards { display: none; gap: 6px; margin-bottom: 7px; flex-wrap: wrap; }
+/* 多板切换：单行可横向滚动的胶囊条，当前那块高亮。单板工程整行不显示。
+   多板（十几版原理图）时绝不换行撑高顶栏/抽屉，保证下方阻值列表和板图始终可见。 */
+#boards {
+  display: none; gap: 6px; margin-bottom: 7px; padding-bottom: 2px;
+  flex-wrap: nowrap; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  touch-action: pan-x; scrollbar-width: thin;
+}
+#boards::-webkit-scrollbar { height: 4px; }
+#boards::-webkit-scrollbar-thumb { background: rgba(20,22,26,.22); border-radius: 99px; }
+#boards::-webkit-scrollbar-track { background: transparent; }
 #boards.on { display: flex; }
 #boards .bk {
+  flex: 0 0 auto;
   font: inherit; font-size: 12.5px; line-height: 1.35; padding: 4px 11px;
   border-radius: 99px; border: .5px solid currentColor; background: transparent;
   color: inherit; cursor: pointer; opacity: .55; white-space: nowrap;
@@ -542,6 +555,20 @@ function renderBoardSwitch() {
     el.onclick = () => { if (i !== BOARD_IDX) applyBoard(i); };
     box.appendChild(el);
   });
+  const cur = box.querySelector('.bk.cur');
+  if (cur && box.scrollWidth > box.clientWidth) {
+    box.scrollLeft = Math.max(0, cur.offsetLeft - Math.round((box.clientWidth - cur.offsetWidth) / 2));
+  }
+}
+/* 电脑端滚轮上下滑也能横向滚动多板胶囊条 */
+const _boardsWheelEl = document.getElementById('boards');
+if (_boardsWheelEl) {
+  _boardsWheelEl.addEventListener('wheel', ev => {
+    if (ev.deltaY && !ev.deltaX && _boardsWheelEl.scrollWidth > _boardsWheelEl.clientWidth) {
+      _boardsWheelEl.scrollLeft += ev.deltaY;
+      ev.preventDefault();
+    }
+  }, { passive: false });
 }
 
 /**
@@ -2634,6 +2661,8 @@ if (grabEl) {
   };
   grabEl.addEventListener('pointerdown', ev => {
     if (!isMobileLayout()) return;
+    /* 多板切换条支持自身横向滑动和点选，不交给抽屉把手拦截 */
+    if (ev.target && ev.target.closest && ev.target.closest('#boards')) return;
     dg = { x: ev.clientX, y: ev.clientY, h: sideEl.offsetHeight, h2: sideEl.offsetHeight, moved: 0 };
     sideEl.classList.add('drag');
     try { grabEl.setPointerCapture(ev.pointerId); } catch (_) { }
