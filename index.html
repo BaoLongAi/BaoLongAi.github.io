@@ -508,12 +508,22 @@ const CATS = [
    这类东西经常被画成 U 位号（比如本板的 U5/U9/U11/U13 就是 8P 排针），
    只按位号归类会把它们塞进「芯片·管」，焊接时翻半天找不到。 */
 const CONN_FP = /HDR|HEADER|PIN-?HDR|CONN|SOCKET|TERMINAL|USB|RJ45|FPC|FFC|HOUSING|KEY-|SW-?SMD|SWITCH|PAD|TEST-?POINT|MOUNT/i;
+/* 电感 / 磁珠：很多功率电感在原理图里被标成 U 位号（如 U19=10uH、U22=4.7uH），
+   只按位号会被塞进「芯片·管」。优先按封装名 / 感值单位 / 磁珠位号归回「电感」。 */
+const IND_FP = /(?:^|[_-])IND(?:[_-]|$)|INDUCTOR|CHOKE|FERRITE|BEAD|磁珠|电感/i;
+const IND_VAL = /^\d+(?:\.\d+)?\s*[uμµmn]H$/i;
+/* 热敏电阻（NTC / PTC / RT / TH）：无论位号写成 R / RT / TH 还是 U，都归回「电阻」 */
+const THERM_RE = /(?:^|[^A-Z])(?:H?NTC|PTC|THERM|MF5\d)|热敏/i;
 
-/* 一个器件到底属于哪一类：先看封装（最不会骗人），再看位号前缀 */
+/* 一个器件到底属于哪一类：先看封装/型号/值（最不会骗人），再看位号前缀 */
 function catOf(c) {
   const d = String((c && c.d) || '');
   const fp = String((c && c.fp) || '');
+  const v = String((c && c.v) || '');
+  const dev = String((c && c.dev) || '');
   if (CONN_FP.test(fp)) return 'O';
+  if (THERM_RE.test(fp) || THERM_RE.test(v) || THERM_RE.test(dev) || /^(?:RT|TH|NTC|PTC)\d/i.test(d)) return 'R';
+  if (IND_FP.test(fp) || IND_FP.test(dev) || IND_VAL.test(v.trim()) || /^FB\d/i.test(d)) return 'L';
   for (const k of CATS) if (k.re.test(d)) return k.id;
   return '';
 }

@@ -11,7 +11,7 @@
  * 所以「回落首页」只在「根路径的导航请求」时才做，别的路径老老实实报错，
  * 不能拿焊接页面去顶替别人的页面。
  */
-const V = 'soldermap-v3';
+const V = 'soldermap-v4';
 const CORE = ['./index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
