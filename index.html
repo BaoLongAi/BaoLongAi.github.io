@@ -265,6 +265,62 @@
     max-width: none; box-shadow: none;
   }
   body.rot #side, body.rot main { max-width: none; }
+
+  /* ---------- 双击分组批量染色（标记已焊完） ---------- */
+  .grp .mkdot {
+    width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+    display: inline-block; align-self: center;
+  }
+  .grp .mktag {
+    font-size: 9.5px; line-height: 13px; padding: 0 4px; border-radius: 3px;
+    color: #fff; white-space: nowrap; align-self: center; flex: 0 0 auto;
+  }
+  .grp .mkpart {
+    font-size: 10px; color: #6b7280; white-space: nowrap; align-self: center; flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .chip .mkd {
+    width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: 0 0 auto;
+  }
+  #grpMenuBg {
+    position: fixed; inset: 0; z-index: 95; display: none;
+    place-items: center; padding: 16px; background: rgba(20,22,26,.28);
+  }
+  #grpMenuBg.on { display: grid; }
+  #grpMenu {
+    width: min(320px, 100%); background: #fff; border: 1px solid #dcdfe3;
+    border-radius: 12px; padding: 14px 14px 12px;
+    box-shadow: 0 12px 34px rgba(20,22,26,.18);
+  }
+  #grpMenu .gm-t { font-size: 14px; font-weight: 700; color: #14161a; }
+  #grpMenu .gm-s { font-size: 11.5px; color: #6b7280; margin: 2px 0 12px; }
+  #grpMenu .gm-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+  }
+  #grpMenu .gm-sw {
+    font: inherit; font-size: 12.5px; font-weight: 600; color: #14161a;
+    background: #fff; border: 1px solid #dcdfe3; border-radius: 8px;
+    padding: 9px 10px; cursor: pointer; display: flex; align-items: center; gap: 8px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #grpMenu .gm-sw:hover { background: #f6f7f8; border-color: #aeb4bc; }
+  #grpMenu .gm-sw.cur { border-width: 2px; border-color: #14161a; }
+  #grpMenu .gm-sw i {
+    width: 16px; height: 16px; border-radius: 50%; flex: 0 0 auto;
+    border: 2px solid transparent; display: inline-block;
+  }
+  #grpMenu .gm-acts {
+    display: flex; gap: 8px; margin-top: 12px; padding-top: 10px;
+    border-top: 1px solid #eceef1;
+  }
+  #grpMenu .gm-acts button {
+    flex: 1; font: inherit; font-size: 12px; padding: 7px 10px;
+    border-radius: 7px; border: 1px solid #dcdfe3; background: #fff; color: #14161a;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  #grpMenu .gm-acts button:hover { background: #f2f3f5; }
+  #grpMenu .gm-acts button:disabled { opacity: .4; cursor: default; }
+  #grpMenu .gm-acts button.clr { color: #a32d2d; border-color: #e5bcbc; }
 </style>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -372,6 +428,17 @@
       <input type="file" id="fileIn" accept=".epro2,.epro,.zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
       <div class="t3">全部在本机解析，不上传、不联网、不花钱</div>
       <div class="err" id="dropErr"></div>
+    </div>
+  </div>
+  <div id="grpMenuBg" aria-hidden="true">
+    <div id="grpMenu" role="dialog" aria-modal="true" aria-label="标记本组元件颜色">
+      <div class="gm-t" id="gmTitle"></div>
+      <div class="gm-s" id="gmSub"></div>
+      <div class="gm-grid" id="gmColors"></div>
+      <div class="gm-acts">
+        <button type="button" class="clr" id="gmClear">清除标记</button>
+        <button type="button" id="gmClose">取消</button>
+      </div>
     </div>
   </div>
 </div>
@@ -585,11 +652,129 @@ function applyBoard(i) {
   SIDE = 'top';
   active = null;
   VIEW.k = 1; VIEW.dx = 0; VIEW.dy = 0;
+  loadMarks();
   renderBoardSwitch();
   renderCats();
   renderList();
   drawBase();
 }
+
+/* --------------------- 批量染色标记（双击阻值/容值） --------------------- */
+const MARK_COLORS = [
+  { key: 'green',  label: '绿色 · 已焊完', short: '已焊', fill: '#CFEBD1', stroke: '#4CAF50', silk: '#2E7D32' },
+  { key: 'blue',   label: '蓝色',         short: '蓝色', fill: '#D0E4FB', stroke: '#2196F3', silk: '#1565C0' },
+  { key: 'purple', label: '紫色',         short: '紫色', fill: '#E9D5F5', stroke: '#9C27B0', silk: '#6A1B9A' },
+  { key: 'orange', label: '橙色',         short: '橙色', fill: '#FFE0B2', stroke: '#FB8C00', silk: '#E65100' },
+];
+const MARK_MAP = Object.create(null);
+for (const m of MARK_COLORS) MARK_MAP[m.key] = m;
+
+let MARKS = new Map();       // 位号 designator -> colorKey
+let _grpMenuTarget = null;
+let _lastGrpTap = { key: '', t: 0 };
+
+function marksKey() {
+  const b = BOARDS[BOARD_IDX];
+  const bid = (b && (b.uuid || b.name)) ? (b.uuid || b.name) : ('b' + BOARD_IDX);
+  return 'soldermap_marks::' + (PROJNAME || 'proj') + '::' + bid;
+}
+
+function loadMarks() {
+  MARKS = new Map();
+  try {
+    const raw = localStorage.getItem(marksKey());
+    if (!raw) return;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (MARK_MAP[v]) MARKS.set(k, v);
+    }
+  } catch (_) { }
+}
+
+function saveMarks() {
+  try {
+    if (!MARKS.size) { localStorage.removeItem(marksKey()); return; }
+    const obj = {};
+    MARKS.forEach((v, k) => { obj[k] = v; });
+    localStorage.setItem(marksKey(), JSON.stringify(obj));
+  } catch (_) { }
+}
+
+function groupMarkInfo(grp) {
+  let n = 0;
+  const counts = {};
+  for (const c of grp.items) {
+    const k = MARKS.get(c.d);
+    if (k && MARK_MAP[k]) { n++; counts[k] = (counts[k] || 0) + 1; }
+  }
+  if (!n) return null;
+  let mainKey = '', best = 0;
+  for (const [k, ct] of Object.entries(counts)) {
+    if (ct > best) { best = ct; mainKey = k; }
+  }
+  return { n, total: grp.items.length, all: n === grp.items.length, key: mainKey, meta: MARK_MAP[mainKey] };
+}
+
+function applyGroupMark(grp, colorKey) {
+  if (!grp || !grp.items) return;
+  for (const c of grp.items) {
+    if (colorKey && MARK_MAP[colorKey]) MARKS.set(c.d, colorKey);
+    else MARKS.delete(c.d);
+  }
+  saveMarks();
+  renderList();
+  drawBase();
+}
+
+function closeGrpMenu() {
+  const bg = document.getElementById('grpMenuBg');
+  if (bg) { bg.classList.remove('on'); bg.setAttribute('aria-hidden', 'true'); }
+  _grpMenuTarget = null;
+}
+
+function openGrpMenu(grp) {
+  if (!grp) return;
+  const bg = document.getElementById('grpMenuBg');
+  const tEl = document.getElementById('gmTitle');
+  const sEl = document.getElementById('gmSub');
+  const cEl = document.getElementById('gmColors');
+  const clrEl = document.getElementById('gmClear');
+  if (!bg || !tEl || !sEl || !cEl || !clrEl) return;
+
+  _grpMenuTarget = grp;
+  const info = groupMarkInfo(grp);
+  tEl.textContent = fmtVal(grp, cat) + (grp.fp ? ' · ' + grp.fp : '');
+  sEl.textContent = '把这一组全部 ' + grp.items.length + ' 颗元件统一染色标记';
+  cEl.innerHTML = '';
+
+  for (const m of MARK_COLORS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gm-sw' + (info && info.all && info.key === m.key ? ' cur' : '');
+    btn.innerHTML = '<i style="background:' + m.fill + ';border-color:' + m.silk + '"></i><span>' + m.label + '</span>';
+    btn.onclick = () => { applyGroupMark(grp, m.key); closeGrpMenu(); };
+    cEl.appendChild(btn);
+  }
+  clrEl.disabled = !info;
+  bg.classList.add('on');
+  bg.setAttribute('aria-hidden', 'false');
+}
+
+(function initGrpMenu() {
+  const bg = document.getElementById('grpMenuBg');
+  const clrEl = document.getElementById('gmClear');
+  const closeEl = document.getElementById('gmClose');
+  if (bg) bg.addEventListener('click', ev => { if (ev.target === bg) closeGrpMenu(); });
+  if (clrEl) clrEl.addEventListener('click', () => {
+    if (_grpMenuTarget) applyGroupMark(_grpMenuTarget, '');
+    closeGrpMenu();
+  });
+  if (closeEl) closeEl.addEventListener('click', closeGrpMenu);
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && _grpMenuTarget) closeGrpMenu();
+  });
+})();
 
 /* ---------------------- 视图缩放 / 平移（手机端必需） ---------------------- *
  * 手机上整板视图里一颗 0603 只有几像素，手指点不中，所以必须能放大。
@@ -1873,7 +2058,8 @@ function bodyRect(c, pad) {
  * 老数据没有尺寸（只有中心点），退回按 padR 画小圆，和以前一样。
  * 极小焊盘给 1.7px 下限，否则整板视图下会整片消失。
  */
-function drawPads(g, c, S, ppm, strong) {
+function drawPads(g, c, S, ppm, strong, markKey) {
+  const mk = markKey ? MARK_MAP[markKey] : null;
   const pads = c.pins || [];
   const ra = -(Number(c.angle) || 0) * Math.PI / 180;
   const MINPX = 1.7;
@@ -1901,12 +2087,12 @@ function drawPads(g, c, S, ppm, strong) {
     if (circle) g.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
     else g.rect(-w / 2, -h / 2, w, h);
     if (strong) {
-      g.fillStyle = '#14161A';
+      g.fillStyle = mk ? mk.silk : '#14161A';
       g.fill();
     } else {
-      g.fillStyle = '#DCDCD6';
+      g.fillStyle = mk ? mk.fill : '#DCDCD6';
       g.fill();
-      g.strokeStyle = '#8E8E88';
+      g.strokeStyle = mk ? mk.stroke : '#8E8E88';
       g.lineWidth = Math.max(0.7, Math.min(1.1, Math.min(w, h) * 0.12));
       g.stroke();
     }
@@ -1937,7 +2123,8 @@ function silkPath(g, x, y, w, h, r) {
  * 但颜色用灰调 —— 这个工具的卖点是不靠颜色区分（色弱也能用），
  * 丝印如果上黄色，不选中/选中的差别就变成靠色相了。
  */
-function drawSilk(g, c, S, ppm, mode) {
+function drawSilk(g, c, S, ppm, mode, markKey) {
+  const mk = markKey ? MARK_MAP[markKey] : null;
   const b = silkBox(c, mode === 'active' ? 0.34 : 0.28);
   const p1 = S(b.x, b.y + b.h), p2 = S(b.x + b.w, b.y);
   /* 翻到底层时 S() 会把 x 镜像，p2[0]-p1[0] 变成负数 ——
@@ -1949,11 +2136,11 @@ function drawSilk(g, c, S, ppm, mode) {
 
   g.save();
   if (mode === 'active') {
-    g.strokeStyle = '#14161A';
+    g.strokeStyle = mk ? mk.silk : '#14161A';
     g.lineWidth = Math.max(1.4, Math.min(2.8, ppm * 0.16));
   } else {
-    g.strokeStyle = '#B4AEA1';
-    g.lineWidth = Math.max(1, Math.min(2, ppm * 0.13));
+    g.strokeStyle = mk ? mk.silk : '#B4AEA1';
+    g.lineWidth = Math.max(1, Math.min(2, ppm * 0.13)) * (mk ? 1.25 : 1);
   }
   g.lineJoin = 'round';
 
@@ -2084,8 +2271,9 @@ function drawBase() {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const { c } of rects) {
     if (target.has(c.d)) continue;
-    drawSilk(g, c, S, ppm, 'ghost');
-    drawPads(g, c, S, ppm, false);
+    const mk = MARKS.get(c.d);
+    drawSilk(g, c, S, ppm, 'ghost', mk);
+    drawPads(g, c, S, ppm, false, mk);
   }
   if (!active && ppm > 6.5) {
     /* 位号写在元件中心（放外面会和邻居撞在一起：0603 相邻才 16px，字有 22px）。
@@ -2123,8 +2311,9 @@ function drawBase() {
       const w = Math.max(6, Math.abs(p2[0] - p1[0])), h = Math.max(6, Math.abs(p2[1] - p1[1]));
       /* 丝印先画：它负责把两个焊盘圈成「一颗件」。整板视图下 0603 只有
          十几个像素，光看两个黑点分不清是一颗还是两颗，靠框认。 */
-      drawSilk(g, c, S, ppm, 'active');
-      drawPads(g, c, S, ppm, true);
+      const mk = MARKS.get(c.d);
+      drawSilk(g, c, S, ppm, 'active', mk);
+      drawPads(g, c, S, ppm, true, mk);
 
       layout.hits.push({ i, c, x: p1[0], y: p1[1], w, h });
     });
@@ -2392,22 +2581,37 @@ function renderList() {
   }
   for (const grp of groups) {
     const pol = polarOfGroup(grp);
+    const mk = groupMarkInfo(grp);
     const b = document.createElement('button');
     b.className = 'grp' + (active && active.key === grp.key ? ' on' : '');
+    if (mk && mk.all) b.style.borderLeftColor = mk.meta.silk;
+    b.title = '单击查看，双击批量染色标记已焊完';
     b.innerHTML =
       '<div class="l1">' +
       '<span class="nm">' + fmtVal(grp, cat) + '</span>' +
       (pol ? '<span class="pl' + (pol.all ? '' : ' part') + '" title="' +
         pol.kind + '，有方向，焊前确认">' + (pol.all ? '极性' : '部分极性') + '</span>' : '') +
+      (mk ? (mk.all
+        ? '<span class="mktag" style="background:' + mk.meta.silk + '">' + mk.meta.short + '</span>'
+        : '<span class="mkpart"><i class="mkdot" style="background:' + mk.meta.silk + ';vertical-align:middle;margin-right:2px"></i>' + mk.n + '/' + mk.total + '</span>') : '') +
       '<span class="fp">' + grp.fp + '</span>' +
       '<span class="ct">' + grp.items.length + ' 颗</span>' +
       '</div>';
     b.onclick = () => {
-      /* 手机上选分组不收起抽屉：以前这里会 setDrawer('mini')，
-         结果是刚把列表拉上来、点一颗电阻，列表立刻缩回去，
-         既要重新拉一次，板图又会因为画布变高而跳回原来大小。
-         现在选完保持当前抽屉高度，点几颗都是同一个视野。 */
+      const now = Date.now();
+      if (_lastGrpTap.key === grp.key && now - _lastGrpTap.t < 380) {
+        _lastGrpTap = { key: '', t: 0 };
+        selectGroup(grp);
+        openGrpMenu(grp);
+        return;
+      }
+      _lastGrpTap = { key: grp.key, t: now };
       selectGroup(grp);
+    };
+    b.ondblclick = ev => {
+      ev.preventDefault();
+      _lastGrpTap = { key: '', t: 0 };
+      openGrpMenu(grp);
     };
     box.appendChild(b);
 
@@ -2417,9 +2621,13 @@ function renderList() {
       const wrap = document.createElement('div');
       wrap.className = 'chips';
       ordered.forEach((c, i) => {
+        const cmk = MARKS.get(c.d);
+        const cmeta = cmk ? MARK_MAP[cmk] : null;
         const chip = document.createElement('button');
         chip.className = 'chip';
-        chip.innerHTML = '<b>' + (i + 1) + '</b><span>' + c.d + '</span>' +
+        chip.innerHTML = '<b>' + (i + 1) + '</b>' +
+          (cmeta ? '<i class="mkd" style="background:' + cmeta.silk + '"></i>' : '') +
+          '<span>' + c.d + '</span>' +
           (polarOf(c) ? '<i class="pd">▲</i>' : '');
         chip.onclick = ev => {
           ev.stopPropagation();
@@ -2895,6 +3103,7 @@ function applyData(comps, board, opt) {
   COMPS = normalizeComps(comps) || [];
   BOARD = board || null;
   if (!COMPS.length) { fail('没有读到器件'); return; }
+  loadMarks();
 
   syncSideBtn();
   const vis = sideComps();
